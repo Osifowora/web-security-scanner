@@ -6,6 +6,7 @@ from scanner.checks import (
     check_hsts,
     check_https,
     check_nosniff,
+    get_csp_directive,
     get_header,
     parse_max_age,
 )
@@ -119,6 +120,24 @@ def test_clickjacking_pass_with_x_frame_options():
 def test_clickjacking_pass_with_frame_ancestors():
     headers = {"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'"}
     assert check_clickjacking(headers).status == "pass"
+
+
+def test_clickjacking_warn_when_frame_ancestors_is_wildcard():
+    headers = {"Content-Security-Policy": "default-src 'self'; frame-ancestors *"}
+    finding = check_clickjacking(headers)
+    assert finding.status == "warn"
+    assert "any site" in finding.detail
+
+
+def test_clickjacking_pass_when_frame_ancestors_lists_a_site():
+    headers = {"Content-Security-Policy": "frame-ancestors https://partner.example"}
+    assert check_clickjacking(headers).status == "pass"
+
+
+def test_get_csp_directive():
+    policy = "default-src 'self'; Frame-Ancestors 'none'"
+    assert get_csp_directive(policy, "frame-ancestors") == ["'none'"]
+    assert get_csp_directive(policy, "script-src") is None
 
 
 def test_clickjacking_fail_when_neither_present():

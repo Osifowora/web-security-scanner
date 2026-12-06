@@ -109,12 +109,29 @@ def check_csp(headers: dict[str, str]) -> Finding:
     return Finding(name, "pass", "high", "A Content-Security-Policy is set.", "")
 
 
+def get_csp_directive(policy: str, directive: str) -> list[str] | None:
+    """Return the sources listed for one CSP directive, or None if it is absent."""
+    # A CSP is "directive source source; directive source". Matching the
+    # directive name as a whole word avoids false hits on substrings.
+    for part in policy.lower().split(";"):
+        words = part.split()
+        if words and words[0] == directive:
+            return words[1:]
+    return None
+
+
 def check_clickjacking(headers: dict[str, str]) -> Finding:
     """Check 4: X-Frame-Options or CSP frame-ancestors blocks framing."""
     name = "Clickjacking protection"
-    csp = (get_header(headers, "Content-Security-Policy") or "").lower()
+    csp = get_header(headers, "Content-Security-Policy") or ""
     # frame-ancestors is the modern replacement for X-Frame-Options.
-    if "frame-ancestors" in csp:
+    sources = get_csp_directive(csp, "frame-ancestors")
+    if sources is not None:
+        if "*" in sources:
+            # "*" lets every site frame this page, so it protects nothing.
+            return Finding(name, "warn", "medium",
+                           "CSP frame-ancestors is set to *, so any site can frame this page.",
+                           "Use frame-ancestors 'none' or 'self' (or list trusted sites).")
         return Finding(name, "pass", "medium", "CSP frame-ancestors is set.", "")
     xfo = get_header(headers, "X-Frame-Options")
     if xfo is None:
