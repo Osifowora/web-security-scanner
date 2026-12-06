@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
+from scanner.fetcher import FetchResult
+
 HSTS_MIN_MAX_AGE = 15552000  # 180 days, in seconds
 
 
@@ -253,3 +255,19 @@ def check_cors(headers: dict[str, str]) -> Finding:
                        "Never combine * with credentials. Reply with the exact "
                        "trusted origin instead of *.")
     return Finding(name, "pass", "medium", "No risky CORS combination found.", "")
+
+
+def run_all_checks(result: FetchResult) -> list[Finding]:
+    """Run all 10 checks on one fetched response, in report order."""
+    return [
+        check_https(result.requested_url, result.final_url),
+        check_hsts(result.headers, result.final_url),
+        check_csp(result.headers),
+        check_clickjacking(result.headers),
+        check_nosniff(result.headers),
+        check_referrer_policy(result.headers),
+        check_permissions_policy(result.headers),
+        check_cookies(result.set_cookies),
+        check_info_leak(result.headers),
+        check_cors(result.headers),
+    ]

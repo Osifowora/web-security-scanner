@@ -55,6 +55,19 @@ def extract_set_cookies(raw_headers) -> list[str]:
     return list(raw_headers.getlist("Set-Cookie"))
 
 
+def describe_error(error: requests.RequestException, timeout: float) -> str:
+    """Turn a requests exception into one short, friendly sentence."""
+    # Order matters: ConnectTimeout is both a Timeout and a ConnectionError,
+    # so the timeout case must be checked first.
+    if isinstance(error, requests.Timeout):
+        return f"the site did not respond within {timeout:g} seconds."
+    if isinstance(error, requests.TooManyRedirects):
+        return f"the site redirected more than {MAX_REDIRECTS} times."
+    if isinstance(error, requests.ConnectionError):
+        return "could not connect (check the address and your internet connection)."
+    return "the request failed."
+
+
 def fetch(url: str, timeout: float = DEFAULT_TIMEOUT) -> FetchResult:
     """Make one GET request (following up to 5 redirects) and return plain data."""
     url = validate_url(url)
@@ -65,7 +78,7 @@ def fetch(url: str, timeout: float = DEFAULT_TIMEOUT) -> FetchResult:
         response = session.get(url, timeout=timeout, allow_redirects=True)
     except requests.RequestException as error:
         # One error type for the CLI to catch (it turns this into exit code 2).
-        raise FetchError(f"Could not scan {url}: {error}") from error
+        raise FetchError(f"Could not scan {url}: {describe_error(error, timeout)}") from error
     finally:
         session.close()
 

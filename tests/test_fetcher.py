@@ -1,9 +1,15 @@
 """Tests for fetcher helpers. No real network requests are made."""
 
 import pytest
+import requests
 from urllib3._collections import HTTPHeaderDict
 
-from scanner.fetcher import extract_set_cookies, lowercase_headers, validate_url
+from scanner.fetcher import (
+    describe_error,
+    extract_set_cookies,
+    lowercase_headers,
+    validate_url,
+)
 
 
 def test_validate_url_accepts_http_and_https():
@@ -38,3 +44,15 @@ def test_extract_set_cookies_keeps_two_cookies_separate():
         "session=abc123; Secure; HttpOnly",
         "theme=dark; Expires=Wed, 21 Oct 2026 07:28:00 GMT",
     ]
+
+
+def test_describe_error_timeout_before_connection_error():
+    # ConnectTimeout is a Timeout AND a ConnectionError: it must read as a timeout.
+    message = describe_error(requests.ConnectTimeout(), 10)
+    assert "did not respond within 10 seconds" in message
+
+
+def test_describe_error_other_cases():
+    assert "redirected more than 5" in describe_error(requests.TooManyRedirects(), 10)
+    assert "could not connect" in describe_error(requests.ConnectionError(), 10)
+    assert describe_error(requests.RequestException(), 10) == "the request failed."

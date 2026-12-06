@@ -1,5 +1,6 @@
 """Tests for the checks. Fake header dicts only: no network access."""
 
+from scanner.fetcher import FetchResult
 from scanner.checks import (
     check_clickjacking,
     check_cookies,
@@ -15,6 +16,7 @@ from scanner.checks import (
     get_header,
     parse_cookie,
     parse_max_age,
+    run_all_checks,
 )
 
 HTTPS_URL = "https://example.com/"
@@ -289,3 +291,13 @@ def test_cors_pass_specific_origin_with_credentials():
 
 def test_cors_pass_when_headers_absent():
     assert check_cors({}).status == "pass"
+
+
+# --- run_all_checks ------------------------------------------------------
+
+def test_run_all_checks_returns_ten_findings_in_order():
+    result = FetchResult("https://x.test/", "https://x.test/", 200, {}, [], [])
+    findings = run_all_checks(result)
+    assert len(findings) == 10
+    assert findings[0].name == "HTTPS"
+    assert findings[-1].name == "CORS"
