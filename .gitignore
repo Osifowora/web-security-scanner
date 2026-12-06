@@ -1,0 +1,11 @@
+# Virtual environment: local to your machine, never commit it
+.venv/
+
+# Python bytecode and caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Saved reports from --output
+*.report.txt
+*.report.json
