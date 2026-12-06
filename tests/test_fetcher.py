@@ -2,7 +2,7 @@
 
 import pytest
 import requests
-from urllib3._collections import HTTPHeaderDict
+from urllib3 import HTTPHeaderDict
 
 from scanner.fetcher import (
     describe_error,
