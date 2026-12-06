@@ -2,12 +2,18 @@
 
 from scanner.checks import (
     check_clickjacking,
+    check_cookies,
+    check_cors,
     check_csp,
     check_hsts,
     check_https,
+    check_info_leak,
     check_nosniff,
+    check_permissions_policy,
+    check_referrer_policy,
     get_csp_directive,
     get_header,
+    parse_cookie,
     parse_max_age,
 )
 
@@ -165,3 +171,121 @@ def test_nosniff_fail_when_missing():
 
 def test_nosniff_fail_when_wrong_value():
     assert check_nosniff({"X-Content-Type-Options": "sniff"}).status == "fail"
+
+
+# --- check 6: Referrer-Policy -------------------------------------------
+
+def test_referrer_policy_pass():
+    assert check_referrer_policy({"Referrer-Policy": "no-referrer"}).status == "pass"
+
+
+def test_referrer_policy_fail_when_missing():
+    assert check_referrer_policy({}).status == "fail"
+
+
+def test_referrer_policy_fail_when_empty():
+    assert check_referrer_policy({"referrer-policy": "  "}).status == "fail"
+
+
+# --- check 7: Permissions-Policy ----------------------------------------
+
+def test_permissions_policy_pass():
+    assert check_permissions_policy({"Permissions-Policy": "camera=()"}).status == "pass"
+
+
+def test_permissions_policy_fail_when_missing():
+    finding = check_permissions_policy({})
+    assert finding.status == "fail"
+    assert finding.severity == "low"
+
+
+# --- check 8: cookies ----------------------------------------------------
+
+def test_parse_cookie_keeps_name_only():
+    raw = "session=SECRET123; Secure; HttpOnly; SameSite=Lax"
+    name, attributes, has_samesite = parse_cookie(raw)
+    assert name == "session"
+    assert attributes == {"secure", "httponly", "samesite"}
+    assert has_samesite is True
+
+
+def test_cookies_pass_when_none_set():
+    assert check_cookies([]).status == "pass"
+
+
+def test_cookies_pass_with_all_flags():
+    cookies = ["id=1; Path=/; Secure; HttpOnly; SameSite=Strict"]
+    assert check_cookies(cookies).status == "pass"
+
+
+def test_cookies_flags_are_case_insensitive():
+    assert check_cookies(["id=1; secure; httponly; samesite=lax"]).status == "pass"
+
+
+def test_cookies_fail_when_secure_missing():
+    finding = check_cookies(["id=1; HttpOnly; SameSite=Lax"])
+    assert finding.status == "fail"
+    assert "missing Secure" in finding.detail
+
+
+def test_cookies_warn_when_only_samesite_missing():
+    assert check_cookies(["id=1; Secure; HttpOnly"]).status == "warn"
+
+
+def test_cookies_two_cookies_each_reported_by_name():
+    cookies = [
+        "session=abc123; Secure; HttpOnly; SameSite=Lax",
+        "tracker=zzz999; Expires=Wed, 21 Oct 2026 07:28:00 GMT",
+    ]
+    finding = check_cookies(cookies)
+    assert finding.status == "fail"
+    assert "tracker" in finding.detail
+    assert "session" not in finding.detail  # the good cookie is not blamed
+
+
+def test_cookie_values_never_appear_in_findings():
+    cookies = ["session=TOPSECRETVALUE; Path=/"]
+    finding = check_cookies(cookies)
+    assert "TOPSECRETVALUE" not in finding.detail
+    assert "TOPSECRETVALUE" not in finding.recommendation
+
+
+# --- check 9: information leaks -----------------------------------------
+
+def test_info_leak_warn_on_server_version():
+    finding = check_info_leak({"Server": "nginx/1.18.0 (Ubuntu)"})
+    assert finding.status == "warn"
+    assert "nginx/1.18.0" in finding.detail
+
+
+def test_info_leak_warn_on_x_powered_by():
+    assert check_info_leak({"x-powered-by": "PHP/7.4"}).status == "warn"
+
+
+def test_info_leak_pass_when_no_version():
+    assert check_info_leak({"Server": "nginx", "X-Powered-By": "Express"}).status == "pass"
+
+
+def test_info_leak_pass_when_headers_absent():
+    assert check_info_leak({}).status == "pass"
+
+
+# --- check 10: CORS ------------------------------------------------------
+
+def test_cors_warn_wildcard_with_credentials():
+    headers = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Credentials": "true"}
+    assert check_cors(headers).status == "warn"
+
+
+def test_cors_pass_wildcard_without_credentials():
+    assert check_cors({"Access-Control-Allow-Origin": "*"}).status == "pass"
+
+
+def test_cors_pass_specific_origin_with_credentials():
+    headers = {"access-control-allow-origin": "https://app.example",
+               "access-control-allow-credentials": "true"}
+    assert check_cors(headers).status == "pass"
+
+
+def test_cors_pass_when_headers_absent():
+    assert check_cors({}).status == "pass"

@@ -159,3 +159,97 @@ def check_nosniff(headers: dict[str, str]) -> Finding:
                        f"The value is '{value.strip()}', not 'nosniff'.",
                        "Set the value to exactly: nosniff")
     return Finding(name, "pass", "medium", "Set to nosniff.", "")
+
+
+def check_referrer_policy(headers: dict[str, str]) -> Finding:
+    """Check 6: Referrer-Policy present, so full URLs are not leaked to other sites."""
+    name = "Referrer-Policy"
+    value = get_header(headers, "Referrer-Policy")
+    if value is None or not value.strip():
+        return Finding(name, "fail", "medium",
+                       "The Referrer-Policy header is missing.",
+                       "Add: Referrer-Policy: strict-origin-when-cross-origin")
+    return Finding(name, "pass", "medium", f"Set to {value.strip()}.", "")
+
+
+def check_permissions_policy(headers: dict[str, str]) -> Finding:
+    """Check 7: Permissions-Policy present, limiting browser features like camera."""
+    name = "Permissions-Policy"
+    value = get_header(headers, "Permissions-Policy")
+    if value is None or not value.strip():
+        return Finding(name, "fail", "low",
+                       "The Permissions-Policy header is missing.",
+                       "Add a policy that turns off features you do not use, "
+                       "for example: Permissions-Policy: camera=(), microphone=(), geolocation=()")
+    return Finding(name, "pass", "low", "A Permissions-Policy is set.", "")
+
+
+def parse_cookie(raw_cookie: str) -> tuple[str, set[str], bool]:
+    """Split one Set-Cookie string into (name, lowercase attribute names, has_samesite)."""
+    parts = [part.strip() for part in raw_cookie.split(";")]
+    # Only the text before "=" is kept. The value (often a session ID)
+    # is never stored, so it can never end up in a report.
+    cookie_name = parts[0].split("=", 1)[0].strip()
+    attributes = {part.split("=", 1)[0].strip().lower() for part in parts[1:]}
+    return cookie_name, attributes, "samesite" in attributes
+
+
+def check_cookies(set_cookies: list[str]) -> Finding:
+    """Check 8: every cookie should have Secure, HttpOnly and SameSite."""
+    name = "Cookie flags"
+    if not set_cookies:
+        return Finding(name, "pass", "medium", "No cookies were set by this page.", "")
+    serious = []  # missing Secure or HttpOnly
+    minor = []    # missing only SameSite
+    for raw in set_cookies:
+        cookie_name, attributes, has_samesite = parse_cookie(raw)
+        missing = [flag for flag in ("Secure", "HttpOnly") if flag.lower() not in attributes]
+        if missing:
+            serious.append(f"{cookie_name} (missing {', '.join(missing)})")
+        elif not has_samesite:
+            minor.append(f"{cookie_name} (missing SameSite)")
+    advice = "Set Secure; HttpOnly; SameSite=Lax (or Strict) on every cookie."
+    if serious:
+        # SameSite problems on other cookies are included so one report shows everything.
+        return Finding(name, "fail", "medium",
+                       "Weak cookies: " + "; ".join(serious + minor) + ".", advice)
+    if minor:
+        # Browsers already default to SameSite=Lax, so this alone is only a warning.
+        return Finding(name, "warn", "medium",
+                       "Weak cookies: " + "; ".join(minor) + ".", advice)
+    return Finding(name, "pass", "medium",
+                   f"All {len(set_cookies)} cookie(s) have Secure, HttpOnly and SameSite.", "")
+
+
+# Matches "name/version" such as nginx/1.18.0 or PHP/7.4
+VERSIONED_SOFTWARE = re.compile(r"[A-Za-z][\w.-]*/\d+(?:\.\d+)*")
+
+
+def check_info_leak(headers: dict[str, str]) -> Finding:
+    """Check 9: Server / X-Powered-By should not reveal software versions."""
+    name = "Information leak"
+    leaks = []
+    for header in ("Server", "X-Powered-By"):
+        value = get_header(headers, header)
+        if value and VERSIONED_SOFTWARE.search(value):
+            leaks.append(f"{header}: {value.strip()}")
+    if leaks:
+        return Finding(name, "warn", "low",
+                       "Software version exposed: " + "; ".join(leaks) + ".",
+                       "Hide version numbers (for example nginx: server_tokens off; "
+                       "PHP: expose_php = Off) so attackers cannot look up known flaws.")
+    return Finding(name, "pass", "low", "No software versions exposed in headers.", "")
+
+
+def check_cors(headers: dict[str, str]) -> Finding:
+    """Check 10: Access-Control-Allow-Origin * must not be combined with credentials."""
+    name = "CORS"
+    origin = (get_header(headers, "Access-Control-Allow-Origin") or "").strip()
+    credentials = (get_header(headers, "Access-Control-Allow-Credentials") or "").strip().lower()
+    if origin == "*" and credentials == "true":
+        return Finding(name, "warn", "medium",
+                       "Access-Control-Allow-Origin is * together with "
+                       "Access-Control-Allow-Credentials: true.",
+                       "Never combine * with credentials. Reply with the exact "
+                       "trusted origin instead of *.")
+    return Finding(name, "pass", "medium", "No risky CORS combination found.", "")
